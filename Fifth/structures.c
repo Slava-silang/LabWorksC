@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <limits.h>
 
 static char *copy_string(const char *source)
 {
@@ -22,7 +23,7 @@ static void free_user(person_t *user)
     free(user);
 }
 
-int creat_user(person_t ***users, int *length, int id,
+int creat_user(users_t *users, int id,
                const char *name, const char *surname,
                const char *father_name, int count)
 {
@@ -50,15 +51,27 @@ int creat_user(person_t ***users, int *length, int id,
         return 1;
     }
 
-    person_t **new_users = realloc(*users,((size_t)*length + 1) * sizeof(**users));
-    if (new_users == NULL) {
-        free_user(person);
-        return 1;
+    if (users->length == users->capacity) {
+        if (users->capacity > INT_MAX / 2) {
+            free_user(person);
+            return 1;
+        }
+        int new_capacity = users->capacity == 0 ? 1 : users->capacity * 2;
+        if ((size_t)new_capacity > (size_t)-1 / sizeof(*users->users)) {
+            free_user(person);
+            return 1;
+        }
+        person_t **new_users = realloc(users->users,(size_t)new_capacity * sizeof(*new_users));
+        if (new_users == NULL) {
+            free_user(person);
+            return 1;
+        }
+        users->users = new_users;
+        users->capacity = new_capacity;
     }
 
-    *users = new_users;
-    (*users)[*length] = person;
-    (*length)++;
+    users->users[users->length] = person;
+    users->length++;
     return 0;
 }
 
@@ -82,12 +95,15 @@ int add_operation(person_t *user, int day, int month, int year,
     return 0;
 }
 
-void free_users(person_t **users, int length)
+void free_users(users_t *users)
 {
-    for (int i = 0; i < length; i++) {
-        free_user(users[i]);
+    for (int i = 0; i < users->length; i++) {
+        free_user(users->users[i]);
     }
-    free(users);
+    free(users->users);
+    users->users = NULL;
+    users->length = 0;
+    users->capacity = 0;
 }
 
 int tracking_outflows(person_t **users, int length, track *users_tracking,

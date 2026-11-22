@@ -5,7 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#include <limits.h>
 #include "structures.h"
 #define data_format_len 8
 
@@ -24,7 +23,7 @@ static int read_line(FILE *file, char *line, int size)
     return 1;
 }
 
-static int read_users(FILE *file, person_t ***users, int *length)
+static int read_users(FILE *file, users_t *users)
 {
     char line[1024];
     int result;
@@ -34,7 +33,7 @@ static int read_users(FILE *file, person_t ***users, int *length)
         char extra;
         char surname[128], name[128], father_name[128];
 
-        if (sscanf(line, "%d %c", &id, &extra) != 1 || *length == INT_MAX) {
+        if (sscanf(line, "%d %c", &id, &extra) != 1) {
             return 1;
         }
         if (read_line(file, line, sizeof(line)) != 1 ||
@@ -47,10 +46,10 @@ static int read_users(FILE *file, person_t ***users, int *length)
             return 1;
         }
 
-        if (creat_user(users, length, id, name, surname, father_name, count)) {
+        if (creat_user(users, id, name, surname, father_name, count)) {
             return 1;
         }
-        person_t *user = (*users)[*length - 1];
+        person_t *user = users->users[users->length - 1];
 
         for (int i = 0; i < count; i++) {
             int day, month, year, hour, minute, second;
@@ -114,52 +113,54 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "Invalid end date\n");
         return 1;
     }
-    person_t **users = NULL;
-    int length = 0;
+    users_t users_information = {0};
     FILE *f = fopen(path, "r");
     if (f == NULL) {
         fprintf(stderr, "Unable to open file\n");
         return 1;
     }
 
-    if (read_users(f, &users, &length)) {
+    if (read_users(f, &users_information)) {
         fprintf(stderr, "Invalid client data or memory allocation error\n");
         fclose(f);
-        free_users(users, length);
+        free_users(&users_information);
         return 1;
     }
     fclose(f);
 
-    printf("Users loaded: %d\n", length);
-    for (int i = 0; i < length; i++) {
+    printf("Users loaded: %d\n", users_information.length);
+    for (int i = 0; i < users_information.length; i++) {
         printf("ID %d: %s %s %s, operations: %d\n",
-               users[i]->id, users[i]->surname, users[i]->name,
-               users[i]->father_name, users[i]->count);
+               users_information.users[i]->id,
+               users_information.users[i]->surname,
+               users_information.users[i]->name,
+               users_information.users[i]->father_name,
+               users_information.users[i]->count);
     }
 
-    track *users_tracking = calloc((size_t)length, sizeof(*users_tracking));
+    track *users_tracking = calloc((size_t)users_information.length, sizeof(*users_tracking));
 
-    if (length > 0 && users_tracking == NULL) {
-        free_users(users, length);
+    if (users_information.length > 0 && users_tracking == NULL) {
+        free_users(&users_information);
         return 1;
     }
-    tracking_outflows(users, length, users_tracking,
+    tracking_outflows(users_information.users, users_information.length, users_tracking,
                           start_day, start_month, start_year,
                           end_day, end_month, end_year);
     double max_summa = -INFINITY;
-    for (int i = 0; i < length; i++) {
+    for (int i = 0; i < users_information.length; i++) {
         if (users_tracking[i].summa > max_summa) {
             max_summa = users_tracking[i].summa;
         }
     }
-    for (int i = 0; i < length; i++) {
+    for (int i = 0; i < users_information.length; i++) {
         if (users_tracking[i].summa == max_summa) {
             printf("User id: %d\nUser name: %s %s %s\nUser outflow summa: %lf\n",
-                   users_tracking[i].id, users[i]->surname, users[i]->name,
-                   users[i]->father_name, users_tracking[i].summa / 100.0);
+                   users_tracking[i].id, users_information.users[i]->surname, users_information.users[i]->name,
+                   users_information.users[i]->father_name, users_tracking[i].summa / 100.0);
         }
     }
     free(users_tracking);
-    free_users(users, length);
+    free_users(&users_information);
     return 0;
 }
