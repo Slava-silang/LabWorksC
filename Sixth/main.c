@@ -461,3 +461,44 @@ int remove_iter(iter *it) {
 
     return 0;
 }
+
+int main(void) {
+    list lst;
+
+    int error = creat_list(&lst);
+
+    if (error != 0) {
+        printf("Ошибка создания списка: %d\n", error);
+        return 1;
+    }
+
+    element elements[] = {
+        {.day = MONDAY,    .w = SUNNY},
+        {.day = TUESDAY,   .w = RAIN},
+        {.day = WEDNESDAY, .w = CLOUDY},
+        {.day = THURSDAY,  .w = COLD},
+        {.day = FRIDAY,    .w = SNOWY}
+    };
+
+    size_t count = sizeof(elements) / sizeof(elements[0]);
+
+    for (size_t i = 0; i < count; ++i) {
+        error = append_element(&lst, &elements[i]);
+
+        if (error != 0) {
+            printf("Ошибка добавления: %d\n", error);
+            destroy_list(&lst);
+            return 1;
+        }
+    }
+
+    print_list(&lst);
+    printf("Количество элементов: %zu\n", length(&lst));
+
+    for (iter it = begin(&lst); !iter_equal(it, end(&lst)); it = increment(it)) {
+        printf("Элемент: %d\n", lst.buffer[it.current].day);
+    }
+
+    destroy_list(&lst);
+    return 0;
+}
