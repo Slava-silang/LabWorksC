@@ -6,4 +6,6 @@ set(CMAKE_C_STANDARD 11)
 include_directories(.)
 
 add_executable(Seventh
-        main.c)
+        allocator.c
+        main.c
+        allocator.h)
