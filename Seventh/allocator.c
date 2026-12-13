@@ -149,20 +149,20 @@ int allocator_init(allocator_context init_context, // контекст выде�
     if (initial_fit_mode > 2 || initial_fit_mode < 0) {
         return INITIALIZATION_ERROR_FIT_MODE;
     }
-    if (available_space_size < get_ancillary_block_meta_size()) {
+    if (available_space_size == 0) {
         return INITIALIZATION_ERROR_MEMORY_VOLUME;
     }
     if (to_init == NULL) {
         return INITIALIZATION_ERROR_LINK;
     }
     if (available_space_size >
-        SIZE_MAX - get_sorted_list_allocator_meta_size()) {
+        SIZE_MAX - get_sorted_list_allocator_meta_size() - get_ancillary_block_meta_size()) {
         return INITIALIZATION_ERROR_MEMORY_VOLUME;
     }
 
-    const size_t total_size =
-        available_space_size + get_sorted_list_allocator_meta_size();
-        // общий размер памяти с мета-данными
+    // Заголовок первого блока не входит в запрошенный объем полезной памяти
+    const size_t region_size = available_space_size + get_ancillary_block_meta_size();
+    const size_t total_size = region_size + get_sorted_list_allocator_meta_size();
 
     if (init_context == NULL) {
         allocator_placement = malloc(total_size);
@@ -187,7 +187,7 @@ int allocator_init(allocator_context init_context, // контекст выде�
         (char *)allocator_placement + get_sorted_list_allocator_meta_size();
         // инициализация адреса первого блока с помощью сдвига по байтам
     *get_sorted_list_allocator_size_addr(allocator_placement) =
-        available_space_size; // инициализация размера всего менеджера
+        region_size; // размер области для обхода в allocator_dump
     *get_sorted_list_allocator_allocate_impl_addr(allocator_placement) =
         allocate; // инициализация функции выделения памяти
     *get_sorted_list_allocator_deallocate_impl_addr(allocator_placement) =
@@ -200,7 +200,7 @@ int allocator_init(allocator_context init_context, // контекст выде�
         *get_sorted_list_allocator_first_block_addr(allocator_placement)) = NULL;
         // на данный момент блок единственный, поэтому адрес следующего NULL
     *get_ancillary_block_size_addr(*get_sorted_list_allocator_first_block_addr(allocator_placement)) =
-        available_space_size - get_ancillary_block_meta_size();
+        available_space_size;
         // размер памяти доступный для записи
 
     *to_init = allocator_placement; // возвращаем ссылку на выделенный блок памяти
@@ -256,10 +256,9 @@ int allocator_malloc(allocator_context context, // where to take block
     }
     *result_target = (*get_sorted_list_allocator_allocate_impl_addr(context))(context, block_size);
         // обращается к функции менеджера для выделения памяти
-        //
-        // пометка: я принял решение не вызывать отдельный код ошибки
-        // при выделение памяти, чтобы реализация была похожа на
-        // настоящий malloc, где это должен проверять сам пользователь
+    if (*result_target == NULL) {
+        return 3;
+    }
     return 0;
 }
 
@@ -270,11 +269,11 @@ int allocator_free(allocator_context context,
     {
         return 1;
     }
-    if (to_deallocate == NULL)
+    if (to_deallocate == NULL || *to_deallocate == NULL)
     {
         return 2;
     }
-    if (*get_occupied_block_manager_addr((char *)to_deallocate -
+    if (*get_occupied_block_manager_addr((char *)*to_deallocate -
         get_occupied_block_meta_size()) != context) {
         return 3; // проверка принадлежности блока менеджеру
     }
@@ -307,7 +306,7 @@ int allocator_dump(allocator_context custom_manager,
             + *get_sorted_list_allocator_size_addr(custom_manager)) {
             if (block == free_block) {
                 size_t offset =
-                        (size_t)(((char *)block + get_occupied_block_meta_size()) - origin);
+                        (size_t)(((char *)block + get_ancillary_block_meta_size()) - origin);
                 size_t block_size = *get_ancillary_block_size_addr(block);
                 allocator_block_state state = ALLOCATOR_BLOCK_STATE_ANCILLARY;
                 block_dump_callback(custom_manager, (void const *)(uintptr_t)offset, block_size, state);
@@ -353,18 +352,6 @@ void *allocator_sorted_list_allocate(
     if (block == NULL) // проверяем есть ли свободные
         return NULL;
 
-    size_t alignment = _Alignof(max_align_t); // выравнивание
-    size_t remainder = block_size % alignment;
-
-    if (remainder != 0) {
-        size_t padding = alignment - remainder; // сколько не хватает для выравнивания
-
-        if (block_size > (size_t)-1 - padding) {
-            return NULL; // проверяем можем ли мы вообще это выравнять
-        }
-
-        block_size += padding; // добавляем дополнительную память
-    }
 
     allocator_block previous_block = NULL; // Хранит адрес предыдущего блока
     allocator_block b_w_block = NULL; // хранит адрес лучшего/худшего блока, чтобы не пробегать вссе свободные два раза
@@ -428,7 +415,22 @@ void *allocator_sorted_list_allocate(
 
     allocator_block next_block = NULL; // адрес для будущего следующего блока после найденного
 
-    if (*get_ancillary_block_size_addr(b_w_block) - block_size >= get_ancillary_block_meta_size()) { // отрезаем и инициализируем следующий блок
+    // Выравниваем место разреза. Если места для него нет, отдаем блок целиком.
+    size_t alignment = _Alignof(max_align_t); // выравнивание
+    size_t remainder = block_size % alignment;
+
+    if (remainder != 0) {
+        size_t padding = alignment - remainder; // сколько не хватает для выравнивания
+
+        if (block_size > (size_t)-1 - padding) {
+            return NULL; // проверяем можем ли мы вообще это выравнять
+        }
+
+        block_size += padding; // добавляем дополнительную память
+    }
+
+    size_t free_size = *get_ancillary_block_size_addr(b_w_block);
+    if (free_size >= block_size && free_size - block_size >= get_ancillary_block_meta_size()) {
         next_block = (char *)b_w_block + block_size + get_occupied_block_meta_size();                // если остаётся память
         *get_ancillary_block_size_addr(next_block) = *get_ancillary_block_size_addr(b_w_block)
             - block_size - get_ancillary_block_meta_size();
@@ -492,5 +494,4 @@ void allocator_sorted_list_deallocate(
         *get_ancillary_block_next_block_addr_addr(to_deallocate) = NULL; // если нет блока после, то фиксируем освобождаемый как последний
     }
 }
-
 
