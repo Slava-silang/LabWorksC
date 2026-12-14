@@ -6,6 +6,7 @@
 #include <string.h>
 #include <inttypes.h>
 #include <errno.h>
+#include <ctype.h>
 #include "allocator.h"
 
 
@@ -124,6 +125,23 @@ static void print_list(linked_list *list)
     }
 }
 
+static int read_id(const char *text, char **end, unsigned long *id)
+{
+    while (isspace((unsigned char)*text)) {
+        text++;
+    }
+    if (!isdigit((unsigned char)*text)) {
+        return 1;
+    }
+
+    errno = 0;
+    *id = strtoul(text, end, 10);
+    if (errno == ERANGE || (**end != '\0' && !isspace((unsigned char)**end))) {
+        return 1;
+    }
+    return 0;
+}
+
 static int read_file(FILE *file, linked_list *list)
 {
     char line[512];
@@ -133,15 +151,27 @@ static int read_file(FILE *file, linked_list *list)
     // Считываем команды построчно, чтобы при ошибке вывести номер строки
     while (fgets(line, sizeof(line), file) != NULL) {
         line_number++;
-        if (sscanf(line, "%15s", command) != 1) {
+        if (strchr(line, '\n') == NULL && !feof(file)) {
+            fprintf(stderr, "Line %zu is too long.\n", line_number);
+            return 1;
+        }
+
+        int command_end = 0;
+        if (sscanf(line, "%15s%n", command, &command_end) != 1) {
             continue;
         }
 
+        char *after_id = NULL;
         if (strcmp(command, "add") == 0) {
             person data = {0};
-            if (sscanf(line, "%*s %lu %10s %15s %d . %d . %d",
-                       &data.id, data.name, data.surname,
-                       &data.day, &data.month, &data.year) != 6) {
+            int name_end = 0, surname_end = 0, date_end = 0;
+            if (read_id(line + command_end, &after_id, &data.id) != 0
+                || sscanf(after_id, " %10s%n %15s%n %2d . %2d . %4d %n",
+                          data.name, &name_end, data.surname, &surname_end,
+                          &data.day, &data.month, &data.year, &date_end) != 5
+                || !isspace((unsigned char)after_id[name_end])
+                || !isspace((unsigned char)after_id[surname_end])
+                || after_id[date_end] != '\0') {
                 fprintf(stderr, "Invalid command on line %zu.\n", line_number);
                 return 1;
             }
@@ -151,7 +181,8 @@ static int read_file(FILE *file, linked_list *list)
             }
         } else if (strcmp(command, "remove") == 0) {
             unsigned long id;
-            if (sscanf(line, "%*s %lu", &id) != 1) {
+            if (read_id(line + command_end, &after_id, &id) != 0
+                || after_id[strspn(after_id, " \t\r\n\v\f")] != '\0') {
                 fprintf(stderr, "Invalid command on line %zu.\n", line_number);
                 return 1;
             }
